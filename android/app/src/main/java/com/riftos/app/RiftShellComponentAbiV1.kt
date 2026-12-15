@@ -195,7 +195,6 @@ internal class RiftShellPlatformServicesAdapter(
         RiftApkInstallSessions.request(activity, owner, operation, text)
 
     override fun launchApkInstall(path: String): Boolean {
-        check(!RiftApkInstallSessions.busy(activity)) { "A managed install session is active" }
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             "Installer transport must run on the Shell UI thread"
         }
@@ -235,6 +234,7 @@ internal class RiftShellPlatformServicesAdapter(
             identity?.packageName != activity.packageName) {
             "Invalid APK identity or attempted RiftOS host replacement"
         }
+        RiftApkInstallSessions.prepareLegacyInstall(activity)
         val uri = androidx.core.content.FileProvider.getUriForFile(
             activity, activity.packageName + ".buildapks", file)
         val pkg = requireNotNull(identity?.packageName)

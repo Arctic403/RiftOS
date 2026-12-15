@@ -49,6 +49,37 @@ internal object RiftApkInstallSessions {
         val r = read(c)
         return preparing || (r.has("requestId") && !terminal(r))
     }
+    // Hosted 0.2.8 rollback: only retire a session created by our own
+    // experimental Hosted flow, on an explicit, validated legacy install.
+    // Do not mark an interrupted install successful or touch other installers.
+    @Synchronized fun prepareLegacyInstall(c: Context) {
+        check(!preparing) { "Previous APK staging is still running" }
+        val r = read(c)
+        if (!r.has("requestId") || terminal(r)) return
+        check(r.optString("owner") == "riftbuild-hosted") {
+            "Another managed installer owns the pending session"
+        }
+        val sid = r.optInt("sessionId", -1)
+        val installer = c.packageManager.packageInstaller
+        if (sid >= 0 && installer.getSessionInfo(sid) != null) {
+            check(installer.mySessions.any { it.sessionId == sid }) {
+                "Previous session ownership could not be verified"
+            }
+            val abandoned = runCatching { installer.abandonSession(sid) }
+            check(abandoned.isSuccess || installer.getSessionInfo(sid) == null) {
+                "Previous experimental installation is still active; retry after Android finishes"
+            }
+            check(installer.getSessionInfo(sid) == null) {
+                "Previous experimental installation is settling; retry installation"
+            }
+        }
+        confirmation = null
+        confirmationId = ""
+        save(c, r.put("state", "unknown")
+            .put("message", "Experimental installer retired; final result not asserted"))
+        cancelCallback(c, r)
+    }
+
     private fun focused(a: Activity) = !a.isFinishing && !a.isDestroyed && a.hasWindowFocus()
     private fun current(c: Context, id: String): JSONObject? =
         read(c).takeIf { it.optString("requestId") == id && !terminal(it) }
