@@ -101,6 +101,7 @@ val verifyRiftOsAndroidSources by tasks.registering {
         "src/main/java/com/riftos/app/RiftCoreSurfaceIpcProvider.kt",
         "src/main/java/com/riftos/app/RiftShellActivity.kt",
         "src/main/java/com/riftos/app/RiftShellComponentAbiV1.kt",
+        "src/main/java/com/riftos/app/RiftApkInstallSessions.kt",
         "src/main/java/com/riftos/app/RiftShellCandidateSwitch.kt",
         "src/main/java/com/riftos/app/RiftProtectedComponentManifest.kt",
         "src/main/java/com/riftos/app/RiftProtectedDexVerifier.kt",

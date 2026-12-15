@@ -90,6 +90,9 @@
                 <data android:scheme="riftos" android:host="mcp" />
             </intent-filter>
         </activity>
+        <!-- Host-owned session results; no external broadcast entry point. -->
+        <receiver android:name=".RiftApkSessionReceiver" android:exported="false"
+            android:process=":riftShell" />
         <!-- Read-only, URI-granted APK artifacts for Android PackageInstaller. -->
         <provider
             android:name="androidx.core.content.FileProvider"

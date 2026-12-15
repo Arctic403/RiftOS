@@ -106,6 +106,7 @@ internal object RiftProtectedDexVerifier {
             "Lcom/riftos/app/RiftShellGraphicalComponentV1;",
             "Lcom/riftos/app/RiftShellPlatformServicesV1;",
             "Lcom/riftos/app/RiftShellPlatformServicesV2;",
+            "Lcom/riftos/app/RiftShellPlatformServicesV3;",
             "Lcom/riftos/app/RiftAppAbi;"
         )
         val types = ArrayList<String>(typeCount)

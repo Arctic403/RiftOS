@@ -55,6 +55,11 @@ interface RiftShellPlatformServicesV2 : RiftShellPlatformServicesV1 {
     fun launchApkInstall(path: String): Boolean
 }
 
+/** Optional session transport; V1 and V2 remain binary-compatible. */
+interface RiftShellPlatformServicesV3 : RiftShellPlatformServicesV2 {
+    fun apkInstallRequest(owner: String, operation: String, text: String): JSONObject
+}
+
 /**
  * Host adapter routes external presentation to existing Core-side IPC;
  * no RiftCoreRuntime singleton is constructed in the Shell process.
@@ -62,7 +67,7 @@ interface RiftShellPlatformServicesV2 : RiftShellPlatformServicesV1 {
 internal class RiftShellPlatformServicesAdapter(
     private val client: RiftShellCoreClient,
     private val activity: Activity
-) : RiftShellPlatformServicesV2 {
+) : RiftShellPlatformServicesV3 {
     override fun installed(): JSONArray = client.installed()
     override fun open(id: String): JSONObject = client.start(id)
     override fun reattach(id: String, generation: Long): JSONObject =
@@ -186,7 +191,11 @@ internal class RiftShellPlatformServicesAdapter(
         return true
     }
 
+    override fun apkInstallRequest(owner: String, operation: String, text: String): JSONObject =
+        RiftApkInstallSessions.request(activity, owner, operation, text)
+
     override fun launchApkInstall(path: String): Boolean {
+        check(!RiftApkInstallSessions.busy(activity)) { "A managed install session is active" }
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             "Installer transport must run on the Shell UI thread"
         }
