@@ -107,7 +107,98 @@ internal class RiftShellPlatformServicesAdapter(
         client.reportDesktop(snapshot)
     override fun claimRecovery(): JSONObject = client.claimRecovery()
 
+    companion object {
+        // Reserved for the host transport; not forwarded to external Shells.
+        private const val APK_INSTALL_FIRST = 0x5200
+        private const val APK_INSTALL_LAST = 0x5fff
+        private const val INSTALL_PREFS = "rift_apk_install_lifecycle_v1"
+    }
+
+    private val installPrefs = activity.getSharedPreferences(
+        INSTALL_PREFS, android.content.Context.MODE_PRIVATE)
+    private var installLaunchedHere = false
+    private var installPaused = false
+
+    @Suppress("DEPRECATION")
+    private fun packageVersion(info: android.content.pm.PackageInfo): Long =
+        if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+
+    private fun finishInstall(outcome: String) {
+        if (!installPrefs.getBoolean("pending", false)) return
+        val pkg = installPrefs.getString("package", "").orEmpty()
+        val version = installPrefs.getLong("version", -1L)
+        val installed = runCatching {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageInfo(pkg, 0)
+        }.getOrNull()
+        val observedVersion = installed?.let(::packageVersion) ?: -1L
+        val updated = installed?.lastUpdateTime ?: -1L
+        val before = installPrefs.getLong("previousUpdateTime", -1L)
+        val evidence = observedVersion == version && updated > before
+        val saved = installPrefs.edit().putBoolean("pending", false)
+            .putString("lastOutcome", outcome)
+            .putLong("lastObservedVersion", observedVersion)
+            .putBoolean("lastMatchingUpdateObserved", evidence)
+            .putLong("lastCompletedAt", System.currentTimeMillis()).commit()
+        if (!saved) android.util.Log.e("RiftApkInstall", "Could not persist installation result")
+        installLaunchedHere = false
+        installPaused = false
+        android.util.Log.i("RiftApkInstall",
+            "result=$outcome package=$pkg expectedVersion=$version observedVersion=$observedVersion matchingUpdate=$evidence")
+        val label = when (outcome) {
+            "installer-reported-success" -> "Android installer reported success"
+            "installer-cancelled-or-failed" -> "Installation cancelled or failed"
+            else -> "Installation outcome unknown; check installed app before retrying"
+        }
+        android.widget.Toast.makeText(activity, label, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    fun onHostPause() {
+        if (installLaunchedHere) installPaused = true
+    }
+
+    fun onHostFocus(focused: Boolean) {
+        if (!focused || !installPrefs.getBoolean("pending", false)) return
+        // Android normally delivers the result before returning focus. If the
+        // process was recreated or an OEM omitted the callback, do not replay.
+        if (!installLaunchedHere || installPaused) {
+            val request = installPrefs.getInt("requestCode", -1)
+            activity.window.decorView.postDelayed({
+                if (activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed &&
+                    installPrefs.getBoolean("pending", false) &&
+                    installPrefs.getInt("requestCode", -1) == request &&
+                    (!installLaunchedHere || installPaused)) {
+                    finishInstall("result-unavailable")
+                }
+            }, 1500L)
+        }
+    }
+
+    fun onInstallerResult(requestCode: Int, resultCode: Int): Boolean {
+        if (requestCode !in APK_INSTALL_FIRST..APK_INSTALL_LAST) return false
+        if (!installPrefs.getBoolean("pending", false) ||
+            requestCode != installPrefs.getInt("requestCode", -1)) {
+            android.util.Log.w("RiftApkInstall", "Ignored stale installer result request=$requestCode")
+            return true
+        }
+        finishInstall(if (resultCode == Activity.RESULT_OK)
+            "installer-reported-success" else "installer-cancelled-or-failed")
+        return true
+    }
+
     override fun launchApkInstall(path: String): Boolean {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            "Installer transport must run on the Shell UI thread"
+        }
+        check(!installPrefs.getBoolean("pending", false)) {
+            "An Android installation is already pending; return to RiftOS first"
+        }
+        check(!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus()) {
+            "Android installer requires a focused RiftOS Shell"
+        }
+        require(activity.packageManager.canRequestPackageInstalls()) {
+            "Allow RiftOS to install unknown apps in Android Settings first"
+        }
         require(path.toByteArray(Charsets.UTF_8).size in 1..2048) {
             "APK artifact path invalid"
         }
@@ -137,14 +228,42 @@ internal class RiftShellPlatformServicesAdapter(
         }
         val uri = androidx.core.content.FileProvider.getUriForFile(
             activity, activity.packageName + ".buildapks", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
+        val pkg = requireNotNull(identity?.packageName)
+        val version = packageVersion(requireNotNull(identity))
+        val previousCode = installPrefs.getInt("requestCode", APK_INSTALL_FIRST - 1)
+        val requestCode = if (previousCode in APK_INSTALL_FIRST until APK_INSTALL_LAST)
+            previousCode + 1 else APK_INSTALL_FIRST
+        val before = runCatching {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageInfo(pkg, 0).lastUpdateTime
+        }.getOrDefault(-1L)
+        @Suppress("DEPRECATION")
+        val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            data = uri
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra(Intent.EXTRA_RETURN_RESULT, true)
             clipData = android.content.ClipData.newUri(
                 activity.contentResolver, "Verified APK", uri)
         }
-        activity.startActivity(intent)
-        return true // Installer opened; user still decides whether to install.
+        check(installPrefs.edit().putBoolean("pending", true)
+            .putInt("requestCode", requestCode)
+            .putString("package", pkg).putLong("version", version)
+            .putLong("previousUpdateTime", before)
+            .putLong("startedAt", System.currentTimeMillis())
+            .putString("lastOutcome", "pending").commit()) {
+            "Could not persist Android installation receipt"
+        }
+        installLaunchedHere = true
+        installPaused = false
+        try {
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(intent, requestCode)
+        } catch (failure: Throwable) {
+            finishInstall("launch-failed")
+            throw failure
+        }
+        android.util.Log.i("RiftApkInstall", "launched package=$pkg version=$version")
+        return true // Launch acknowledgement only; never an installation success.
     }
 
     override fun externalAppRequest(request: JSONObject): JSONObject =

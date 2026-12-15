@@ -20,6 +20,7 @@ class RiftShellActivity : Activity() {
     }
 
     private var externalShell: RiftShellGraphicalComponentV1? = null
+    private var platformServices: RiftShellPlatformServicesAdapter? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,8 +56,9 @@ class RiftShellActivity : Activity() {
             val core = RiftShellCoreClient(applicationContext)
             val restore = runCatching { core.claimRecovery() }.getOrNull()
             setContentView(host)
-            candidate.attach(
-                this, host, RiftShellPlatformServicesAdapter(core, this), restore)
+            val adapter = RiftShellPlatformServicesAdapter(core, this)
+            platformServices = adapter
+            candidate.attach(this, host, adapter, restore)
             RiftShellCandidateSwitch.reportAttached(application)
             externalShell = candidate
             ViewCompat.requestApplyInsets(host)
@@ -78,10 +80,12 @@ class RiftShellActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        platformServices?.onHostFocus(hasFocus)
         externalShell?.onWindowFocusChanged(hasFocus)
     }
 
     override fun onPause() {
+        platformServices?.onHostPause()
         externalShell?.onPause()
         super.onPause()
     }
@@ -89,7 +93,9 @@ class RiftShellActivity : Activity() {
     @Deprecated("Activity result compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        externalShell?.onActivityResult(requestCode, resultCode, data)
+        if (platformServices?.onInstallerResult(requestCode, resultCode) != true) {
+            externalShell?.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     @Deprecated("Back navigation compatibility")
@@ -101,6 +107,7 @@ class RiftShellActivity : Activity() {
     override fun onDestroy() {
         val selected = externalShell
         externalShell = null
+        platformServices = null
         if (selected != null) {
             runCatching { RiftShellCandidateSwitch.reportStopped(application) }
             runCatching { selected.onDestroy() }

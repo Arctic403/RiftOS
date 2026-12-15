@@ -71,7 +71,11 @@ object RiftCoreShellRemoteUiBroker {
         ensureRegistered()
         val work = JSONArray()
         while (pending.isNotEmpty() && work.length() < 8) {
-            work.put(pending.removeFirst())
+            val entry = pending.removeFirst()
+            val deadline = RiftCoreShellCapabilityRequests.deadlineFor(
+                ownerId, entry.optLong("ticket", -1L)) ?: continue
+            entry.put("expiresAtElapsedMs", deadline)
+            work.put(entry)
         }
         return JSONObject().put("schema", SCHEMA).put("work", work)
     }

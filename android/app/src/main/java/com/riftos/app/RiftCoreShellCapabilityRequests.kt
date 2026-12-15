@@ -122,9 +122,18 @@ object RiftCoreShellCapabilityRequests {
         value.ui?.invoke(RiftRappCapabilityBroker.Result(ok = false, error = "Shell UI request failed"))
     }
 
+    /** Original monotonic deadline; a drained queue entry is not fresh authorization. */
+    @Synchronized
+    fun deadlineFor(owner: Long, ticket: Long): Long? {
+        val entry = pending[ticket]?.takeIf { it.owner == owner } ?: return null
+        val deadline = entry.createdAtMs + MAX_PENDING_AGE_MS
+        return deadline.takeIf { SystemClock.elapsedRealtime() < it }
+    }
+
     fun respondConsent(owner: Long, ticket: Long, granted: Boolean): Boolean {
         val value = synchronized(this) {
-            pending[ticket]?.takeIf { it.owner == owner && it.consent != null }
+            pending[ticket]?.takeIf { it.owner == owner && it.consent != null &&
+                    SystemClock.elapsedRealtime() - it.createdAtMs < MAX_PENDING_AGE_MS }
                 ?.also { pending.remove(ticket) }
         } ?: return false
         value.consent?.invoke(granted)
@@ -133,7 +142,8 @@ object RiftCoreShellCapabilityRequests {
 
     fun respondUiEffect(owner: Long, ticket: Long, result: RiftRappCapabilityBroker.Result): Boolean {
         val value = synchronized(this) {
-            pending[ticket]?.takeIf { it.owner == owner && it.ui != null }
+            pending[ticket]?.takeIf { it.owner == owner && it.ui != null &&
+                    SystemClock.elapsedRealtime() - it.createdAtMs < MAX_PENDING_AGE_MS }
                 ?.also { pending.remove(ticket) }
         } ?: return false
         value.ui?.invoke(result)
